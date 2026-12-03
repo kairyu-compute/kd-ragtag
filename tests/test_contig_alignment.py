@@ -1,6 +1,6 @@
 import unittest
 
-from ragtag_utilities.ContigAlignment import ContigAlignment
+from kd_ragtag.utilities.ContigAlignment import ContigAlignment
 
 
 def make_alns(strand, query_starts, query_ends, ref_starts, ref_ends):

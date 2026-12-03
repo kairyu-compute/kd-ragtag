@@ -32,7 +32,7 @@ import argparse
 
 import pysam
 
-from ragtag_utilities.AGPFile import AGPFile
+from kd_ragtag.utilities.AGPFile import AGPFile
 
 
 def lens_from_fa(fname):

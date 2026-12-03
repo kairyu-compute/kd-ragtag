@@ -27,7 +27,7 @@ SOFTWARE.
 import sys
 import argparse
 
-from ragtag_utilities.AGPFile import AGPFile
+from kd_ragtag.utilities.AGPFile import AGPFile
 
 
 def main():

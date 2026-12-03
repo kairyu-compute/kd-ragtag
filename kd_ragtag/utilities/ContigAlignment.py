@@ -27,7 +27,9 @@ SOFTWARE.
 import operator
 from collections import defaultdict
 
-from ragtag_utilities.utilities import summarize_planesweep, p2q, q2p
+from kd_ragtag.utilities.AlignmentReader import PAFReader
+from kd_ragtag.utilities.rust_bridge import get_core as _get_rust_core
+from kd_ragtag.utilities.utilities import summarize_planesweep, p2q, q2p
 
 
 class ContigAlignment:
@@ -156,14 +158,19 @@ class ContigAlignment:
             all_intervals[this_seq].append(this_range)
 
         # For each reference header, sort the intervals and get the union interval length.
+        core = _get_rust_core()
         ranges = defaultdict(int)
         for i in all_intervals.keys():
-            sorted_intervals = sorted(all_intervals[i], key=lambda tup: tup[0])
-            max_end = -1
-            for j in sorted_intervals:
-                start_new_terr = max(j[0], max_end)
-                ranges[i] += max(0, j[1] - start_new_terr)
-                max_end = max(max_end, j[1])
+            if core is not None:
+                iv = all_intervals[i]
+                ranges[i] = core.union_interval_length([x[0] for x in iv], [x[1] for x in iv])
+            else:
+                sorted_intervals = sorted(all_intervals[i], key=lambda tup: tup[0])
+                max_end = -1
+                for j in sorted_intervals:
+                    start_new_terr = max(j[0], max_end)
+                    ranges[i] += max(0, j[1] - start_new_terr)
+                    max_end = max(max_end, j[1])
 
         # Convert to a list and sort the ranges.items() in order to have ties broken in a deterministic way.
         max_seq = max(sorted(list(ranges.items())), key=operator.itemgetter(1))[0]
@@ -222,13 +229,17 @@ class ContigAlignment:
         denom = max(all_positions) - min(all_positions)
 
         # The numerator is the coverage
-        num = 0
-        sorted_intervals = sorted(aln_intervals, key=lambda tup: tup[0])
-        max_end = -1
-        for j in sorted_intervals:
-            start_new_terr = max(j[0], max_end)
-            num += max(0, j[1] - start_new_terr)
-            max_end = max(max_end, j[1])
+        core = _get_rust_core()
+        if core is not None:
+            num = core.union_interval_length([x[0] for x in aln_intervals], [x[1] for x in aln_intervals])
+        else:
+            num = 0
+            sorted_intervals = sorted(aln_intervals, key=lambda tup: tup[0])
+            max_end = -1
+            for j in sorted_intervals:
+                start_new_terr = max(j[0], max_end)
+                num += max(0, j[1] - start_new_terr)
+                max_end = max(max_end, j[1])
 
         self.location_confidence = num/denom
 
@@ -405,6 +416,11 @@ class ContigAlignment:
         This does not consider alignments contained by chains of alignments.
         Consider merging first (merge_alns()) to account for that.
         """
+        core = _get_rust_core()
+        if core is not None:
+            hits = core.filter_query_contained(self._query_starts, self._query_ends)
+            return self._update_alns(hits)
+
         cidx = set()
         for i in range(len(self._ref_headers)):
             for j in range(len(self._ref_headers)):
@@ -423,6 +439,50 @@ class ContigAlignment:
         Merge adjacent alignments that have the same reference sequence, the same orientation, and are less than
         merge_dist away from each other.
         """
+        core = _get_rust_core()
+        if core is not None:
+            (
+                query_starts,
+                query_ends,
+                strands,
+                ref_headers,
+                ref_lens,
+                ref_starts,
+                ref_ends,
+                residue_matches,
+                aln_lens,
+                mapqs,
+            ) = core.merge_alns_fast(
+                self._query_starts,
+                self._query_ends,
+                self._strands,
+                self._ref_headers,
+                self._ref_lens,
+                self._ref_starts,
+                self._ref_ends,
+                self._residue_matches,
+                self._aln_lens,
+                self._mapqs,
+                int(merge_dist),
+                bool(careful_merge),
+            )
+            if not ref_headers:
+                return None
+            return ContigAlignment(
+                self.query_header,
+                self.query_len,
+                query_starts,
+                query_ends,
+                strands,
+                ref_headers,
+                ref_lens,
+                ref_starts,
+                ref_ends,
+                residue_matches,
+                aln_lens,
+                mapqs,
+            )
+
         # Sort the alignments
         self.sort_by_ref()
 
@@ -586,3 +646,49 @@ class ContigAlignment:
                     return True
 
         return False
+
+
+def read_paf_contig_alignments(aln_file, query_blacklist, ref_blacklist):
+    """Parse a PAF file into a dict of query_header -> ContigAlignment (Rust fast path + Python fallback)."""
+    core = _get_rust_core()
+    if core is not None:
+        raw_groups = core.parse_paf_grouped(
+            str(aln_file),
+            list(query_blacklist),
+            list(ref_blacklist),
+        )
+        ctg_alns = {}
+        for q_header, vals in raw_groups.items():
+            ctg_alns[q_header] = ContigAlignment(q_header, *vals)
+        return ctg_alns
+
+    tmp_ctg_alns = dict()
+    aln_reader = PAFReader(aln_file)
+    for aln_line in aln_reader.parse_alignments():
+        if aln_line.query_header not in query_blacklist and aln_line.ref_header not in ref_blacklist:
+            if aln_line.query_header not in tmp_ctg_alns:
+                tmp_ctg_alns[aln_line.query_header] = [
+                    aln_line.query_header, aln_line.query_len,
+                    [aln_line.query_start], [aln_line.query_end], [aln_line.strand],
+                    [aln_line.ref_header], [aln_line.ref_len],
+                    [aln_line.ref_start], [aln_line.ref_end],
+                    [aln_line.num_match], [aln_line.aln_len],
+                    [aln_line.mapq],
+                ]
+            else:
+                entry = tmp_ctg_alns[aln_line.query_header]
+                entry[2].append(aln_line.query_start)
+                entry[3].append(aln_line.query_end)
+                entry[4].append(aln_line.strand)
+                entry[5].append(aln_line.ref_header)
+                entry[6].append(aln_line.ref_len)
+                entry[7].append(aln_line.ref_start)
+                entry[8].append(aln_line.ref_end)
+                entry[9].append(aln_line.num_match)
+                entry[10].append(aln_line.aln_len)
+                entry[11].append(aln_line.mapq)
+
+    ctg_alns = dict()
+    for i, vals in tmp_ctg_alns.items():
+        ctg_alns[i] = ContigAlignment(*vals)
+    return ctg_alns

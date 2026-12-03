@@ -1,0 +1,123 @@
+name: kd-ragtag Three-Platform Wheel Build, Coexistence, and Parity CI
+
+on:
+  push:
+    branches:
+      - main
+      - "release/**"
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheel-and-parity-matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            label: macos-arm64
+          - os: ubuntu-24.04-arm
+            label: linux-arm64
+          - os: ubuntu-24.04
+            label: linux-x86_64
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install minimap2
+        shell: bash
+        run: |
+          if [[ "${RUNNER_OS}" == "Linux" ]]; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q minimap2
+          else
+            brew list minimap2 >/dev/null 2>&1 || brew install minimap2
+          fi
+          minimap2 --version
+
+      - name: Run Rust workspace unit tests
+        run: cargo test --workspace
+
+      - name: Build Python 3.12 sdist and wheel plus 3.11 and 3.13 wheels
+        run: |
+          uv build --python 3.12 --out-dir dist
+          uv build --python 3.11 --wheel --out-dir dist-matrix
+          uv build --python 3.13 --wheel --out-dir dist-matrix
+          rm -rf build kd_ragtag.egg-info
+          ls -lh dist dist-matrix
+
+      - name: Verify bundled MIT licenses and namespace isolation across all wheels
+        run: |
+          python3 -c '
+          import glob, zipfile
+          for whl in sorted(glob.glob("dist/*.whl") + glob.glob("dist-matrix/*.whl")):
+              with zipfile.ZipFile(whl) as zf:
+                  names = zf.namelist()
+              assert any(n.endswith("licenses/LICENSE") for n in names), f"Missing LICENSE in {whl}"
+              assert any(n.endswith("licenses/THIRD_PARTY_NOTICES.md") for n in names), f"Missing THIRD_PARTY_NOTICES.md in {whl}"
+              assert not any(n.startswith("ragtag_utilities/") or n == "ragtag.py" for n in names), f"Shadowing upstream path in {whl}"
+          print("All wheels verified clean with MIT LICENSE, THIRD_PARTY_NOTICES.md, and zero RagTag namespace shadowing.")
+          '
+
+      - name: Verify Python 3.11 and 3.13 abi3 wheel imports and Rust backend
+        shell: bash
+        run: |
+          for pyver in 3.11 3.13; do
+            uv venv --python "${pyver}" ".venv-check-${pyver}"
+            uv pip install --python ".venv-check-${pyver}/bin/python" dist-matrix/kd_ragtag-*-cp311-abi3-*.whl || \
+              uv pip install --python ".venv-check-${pyver}/bin/python" dist-matrix/kd_ragtag-*-cp${pyver/./}-*.whl
+            (cd .. && "${OLDPWD}/.venv-check-${pyver}/bin/python" -c "import kd_ragtag, kd_ragtag._rust_core; info = kd_ragtag.backend_info(); assert info['active'] == 'rust' and info['libhts_linked'] is False; print('ok', '${pyver}', info)")
+            ".venv-check-${pyver}/bin/kd-ragtag" --doctor --json
+            rm -rf ".venv-check-${pyver}"
+          done
+
+      - name: Install kd-ragtag side-by-side with stock RagTag v2.1.1 on Python 3.12
+        shell: bash
+        run: |
+          uv venv --python 3.12 .venv-ci
+          uv pip install --python .venv-ci/bin/python intervaltree networkx numpy pysam pytest
+          TMP_UP=$(mktemp -d)
+          git archive 179158843b010fbb677ed03528efa44f79f88f5e | tar -x -C "${TMP_UP}"
+          uv pip install --python .venv-ci/bin/python --no-deps "${TMP_UP}"
+          rm -rf "${TMP_UP}"
+          uv pip install --python .venv-ci/bin/python --no-deps dist/kd_ragtag-*.whl
+          .venv-ci/bin/kd-ragtag --version
+          .venv-ci/bin/kd-ragtag --doctor --json
+          .venv-ci/bin/ragtag.py --version
+
+      - name: Run unit and coexistence test suite
+        run: |
+          .venv-ci/bin/pytest -v --rootdir=. --import-mode=importlib tests/test_contig_alignment.py tests/test_kd_ragtag_unit.py
+
+      - name: Run differential parity suite against stock RagTag v2.1.1 (Rust default)
+        run: |
+          PATH="$PWD/.venv-ci/bin:$PATH" .venv-ci/bin/python tests/ci_kd_ragtag_parity.py \
+            --stock-cli .venv-ci/bin/ragtag.py \
+            --kd-cli .venv-ci/bin/kd-ragtag \
+            --aligner minimap2 \
+            --threads 4
+
+      - name: Run differential parity suite under KD_RAGTAG_FORCE_PYTHON=1 fallback
+        env:
+          KD_RAGTAG_FORCE_PYTHON: "1"
+        run: |
+          PATH="$PWD/.venv-ci/bin:$PATH" .venv-ci/bin/python tests/ci_kd_ragtag_parity.py \
+            --stock-cli .venv-ci/bin/ragtag.py \
+            --kd-cli .venv-ci/bin/kd-ragtag \
+            --aligner minimap2 \
+            --threads 4

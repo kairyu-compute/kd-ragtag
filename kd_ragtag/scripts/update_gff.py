@@ -31,8 +31,8 @@ from collections import defaultdict
 
 from intervaltree import IntervalTree
 
-from ragtag_utilities.utilities import log, get_ragtag_version
-from ragtag_utilities.AGPFile import AGPFile
+from kd_ragtag.utilities.utilities import log, get_ragtag_version
+from kd_ragtag.utilities.AGPFile import AGPFile
 
 
 def sub_update(gff_file, agp_file):

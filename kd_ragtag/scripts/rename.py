@@ -24,37 +24,46 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-import os
 import argparse
 
-from ragtag_utilities.utilities import log
-from ragtag_utilities.AGPFile import AGPFile
+import pysam
+
+from kd_ragtag.utilities.AGPFile import AGPFile
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Check AGP v2.1 files for validity.", usage="ragtag.py agpcheck <asm1.agp> [<asm2.agp> ... <asmN.agp>]")
-    parser.add_argument("agp", metavar="<asm1.agp> [<asm2.agp> ... <asmN.agp>]", nargs='+', default=[], type=str, help="AGP v2.1 files")
-
-    DISCLAIMER = """
-    DISCLAIMER:
-    This utility performs most (but not all) checks necessary to validate an
-    AGP v2.1 file: https://www.ncbi.nlm.nih.gov/assembly/agp/AGP_Specification/
-    
-    Please additionally use the NCBI AGP validator for robust
-    validation: https://www.ncbi.nlm.nih.gov/assembly/agp/AGP_Validation/
-    """
+    parser = argparse.ArgumentParser(description="Rename FASTA records.", usage="ragtag_rename.py <seqs.fa> [-p PREFIX]")
+    parser.add_argument("fasta_fn", metavar="<seqs.fa>", default="", type=str, help="FASTA file (uncompressed or bgzipped)")
+    parser.add_argument("-p", metavar="STR", type=str, default="", help="prefix")
+    parser.add_argument("-o", metavar="PATH", type=str, default="ragtag.rename.agp", help="output AGP file path [./ragtag.rename.agp]")
 
     args = parser.parse_args()
+    fasta_fn = args.fasta_fn
+    prefix = args.p
+    agp_fn = args.o
 
-    print(DISCLAIMER)
-    agp_file_list = [os.path.abspath(i) for i in args.agp]
-    for agp_file in agp_file_list:
-        print()
-        log("INFO", "Checking {} ...".format(agp_file))
-        agp = AGPFile(agp_file, mode="r")
-        for _ in agp.iterate_lines():
-            pass
-        log("INFO", "Check for {} is complete with no errors.".format(agp_file))
+    agp = AGPFile(agp_fn, "w")
+    record_idx = 0
+    fai = pysam.FastaFile(fasta_fn)
+    for reference in fai.references:
+        agp.add_seq_line(
+            prefix + "{0:08}".format(record_idx),
+            1,
+            fai.get_reference_length(reference),
+            "1",
+            "W",
+            reference,
+            1,
+            fai.get_reference_length(reference),
+            "+"
+        )
+        print(">" + prefix + "{0:08}".format(record_idx))
+        print(fai.fetch(reference))
+
+        record_idx += 1
+
+    agp.write()
+    fai.close()
 
 
 if __name__ == "__main__":

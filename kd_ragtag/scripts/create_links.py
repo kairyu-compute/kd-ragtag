@@ -30,8 +30,8 @@ import argparse
 
 import pysam
 
-from ragtag_utilities.RestrictionFragmentMap import RestrictionFragmentMap, RestrictionEnzymes
-from ragtag_utilities.utilities import log
+from kd_ragtag.utilities.RestrictionFragmentMap import RestrictionFragmentMap, RestrictionEnzymes
+from kd_ragtag.utilities.utilities import log
 
 """
 This code is mostly inspired/influenced by SALSA2.

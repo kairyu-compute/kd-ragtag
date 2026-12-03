@@ -30,8 +30,8 @@ import argparse
 
 import pysam
 
-from ragtag_utilities.utilities import get_ragtag_version
-from ragtag_utilities.AGPFile import AGPFile
+from kd_ragtag.utilities.utilities import get_ragtag_version
+from kd_ragtag.utilities.AGPFile import AGPFile
 
 
 def main():

@@ -24,36 +24,37 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
+import os
 import argparse
 
-import pysam
-
-from ragtag_utilities.AGPFile import AGPFile
+from kd_ragtag.utilities.utilities import log
+from kd_ragtag.utilities.AGPFile import AGPFile
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Break corrected query sequences (objects) into components.")
-    parser.add_argument("agp", metavar="<ragtag.correction.agp>", type=str, help="AGP v2.1 file produced by 'ragtag.py correct'")
-    parser.add_argument("query", metavar="<query.fasta>", type=str, help="query fasta file corresponding to objects in <ragtag.correction.agp> (can be uncompressed or bgzipped")
+    parser = argparse.ArgumentParser(description="Check AGP v2.1 files for validity.", usage="ragtag.py agpcheck <asm1.agp> [<asm2.agp> ... <asmN.agp>]")
+    parser.add_argument("agp", metavar="<asm1.agp> [<asm2.agp> ... <asmN.agp>]", nargs='+', default=[], type=str, help="AGP v2.1 files")
+
+    DISCLAIMER = """
+    DISCLAIMER:
+    This utility performs most (but not all) checks necessary to validate an
+    AGP v2.1 file: https://www.ncbi.nlm.nih.gov/assembly/agp/AGP_Specification/
+    
+    Please additionally use the NCBI AGP validator for robust
+    validation: https://www.ncbi.nlm.nih.gov/assembly/agp/AGP_Validation/
+    """
 
     args = parser.parse_args()
-    agp_file = args.agp
-    query_file = args.query
 
-    fai = pysam.FastaFile(query_file)
-    agp = AGPFile(agp_file, mode="r")
-
-    # Iterate through the agp file
-    for line in agp.iterate_lines():
-        if line.is_gap:
-            raise ValueError("The AGP file should have no gaps.")
-        if line.orientation == "-":
-            raise ValueError("No sequences should have a '-' orientation.")
-        start, end = int(line.obj_beg) - 1, int(line.obj_end)
-        print(">" + line.comp)
-        print(fai.fetch(line.obj, start, end))
-
-    fai.close()
+    print(DISCLAIMER)
+    agp_file_list = [os.path.abspath(i) for i in args.agp]
+    for agp_file in agp_file_list:
+        print()
+        log("INFO", "Checking {} ...".format(agp_file))
+        agp = AGPFile(agp_file, mode="r")
+        for _ in agp.iterate_lines():
+            pass
+        log("INFO", "Check for {} is complete with no errors.".format(agp_file))
 
 
 if __name__ == "__main__":

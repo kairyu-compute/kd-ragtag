@@ -24,11 +24,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
+import contextlib
+import importlib
 import subprocess
 import operator
 import math
 import time
 import sys
+
+from kd_ragtag.utilities.rust_bridge import get_core as _get_rust_core
 
 """ A collection of various helper functions"""
 
@@ -131,6 +135,46 @@ def run_oae(cmd, out, err):
     f_err.close()
 
 
+_INTERNAL_SCRIPT_MODULES = {
+    "ragtag_agp2fa.py": "kd_ragtag.scripts.agp2fa",
+    "ragtag_stats.py": "kd_ragtag.scripts.stats",
+    "ragtag_delta2paf.py": "kd_ragtag.scripts.delta2paf",
+    "ragtag_splitasm.py": "kd_ragtag.scripts.splitasm",
+    "ragtag_break_query.py": "kd_ragtag.scripts.break_query",
+    "ragtag_create_links.py": "kd_ragtag.scripts.create_links",
+    "ragtag_rename.py": "kd_ragtag.scripts.rename",
+}
+
+
+def run_internal_oae(cmd, out, err):
+    """Run an internal kd-ragtag utility script in-process, redirecting stdout/stderr."""
+    if not isinstance(out, str) or not isinstance(err, str):
+        raise TypeError("out/err should be file names (strings)")
+
+    script_name = cmd[0]
+    mod_name = _INTERNAL_SCRIPT_MODULES.get(script_name)
+    if mod_name is None:
+        run_oae(cmd, out, err)
+        return
+
+    log("INFO", "Running (in-process): %s > %s 2> %s" % (" ".join(cmd), out, err))
+    mod = importlib.import_module(mod_name)
+    saved_argv = sys.argv
+    with open(out, "w") as f_out, open(err, "a") as f_err:
+        try:
+            sys.argv = list(cmd)
+            with contextlib.redirect_stdout(f_out), contextlib.redirect_stderr(f_err):
+                mod.main()
+        except SystemExit as exc:
+            if exc.code not in (None, 0):
+                raise RuntimeError(
+                    "Failed : %s > %s 2> %s (exit=%s)" % (" ".join(cmd), out, err, exc.code)
+                ) from exc
+        finally:
+            sys.argv = saved_argv
+    log("INFO", "Finished running (in-process) : %s > %s 2> %s" % (" ".join(cmd), out, err))
+
+
 def log(level, message):
     """ Log messages to standard error. """
     level = level.upper()
@@ -186,6 +230,12 @@ def summarize_planesweep(lines, unique_length_required, keep_small_uniques=False
     # If no alignments:
     if len(lines) == 0:
         return []
+
+    core = _get_rust_core()
+    if core is not None:
+        starts = [p[0] for p in lines]
+        ends = [p[1] for p in lines]
+        return core.summarize_planesweep(starts, ends, int(unique_length_required), bool(keep_small_uniques))
 
     # If only one alignment:
     if len(lines) == 1:

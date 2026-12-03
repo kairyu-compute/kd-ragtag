@@ -28,41 +28,31 @@ import argparse
 
 import pysam
 
-from ragtag_utilities.AGPFile import AGPFile
+from kd_ragtag.utilities.AGPFile import AGPFile
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Rename FASTA records.", usage="ragtag_rename.py <seqs.fa> [-p PREFIX]")
-    parser.add_argument("fasta_fn", metavar="<seqs.fa>", default="", type=str, help="FASTA file (uncompressed or bgzipped)")
-    parser.add_argument("-p", metavar="STR", type=str, default="", help="prefix")
-    parser.add_argument("-o", metavar="PATH", type=str, default="ragtag.rename.agp", help="output AGP file path [./ragtag.rename.agp]")
+    parser = argparse.ArgumentParser(description="Break corrected query sequences (objects) into components.")
+    parser.add_argument("agp", metavar="<ragtag.correction.agp>", type=str, help="AGP v2.1 file produced by 'ragtag.py correct'")
+    parser.add_argument("query", metavar="<query.fasta>", type=str, help="query fasta file corresponding to objects in <ragtag.correction.agp> (can be uncompressed or bgzipped")
 
     args = parser.parse_args()
-    fasta_fn = args.fasta_fn
-    prefix = args.p
-    agp_fn = args.o
+    agp_file = args.agp
+    query_file = args.query
 
-    agp = AGPFile(agp_fn, "w")
-    record_idx = 0
-    fai = pysam.FastaFile(fasta_fn)
-    for reference in fai.references:
-        agp.add_seq_line(
-            prefix + "{0:08}".format(record_idx),
-            1,
-            fai.get_reference_length(reference),
-            "1",
-            "W",
-            reference,
-            1,
-            fai.get_reference_length(reference),
-            "+"
-        )
-        print(">" + prefix + "{0:08}".format(record_idx))
-        print(fai.fetch(reference))
+    fai = pysam.FastaFile(query_file)
+    agp = AGPFile(agp_file, mode="r")
 
-        record_idx += 1
+    # Iterate through the agp file
+    for line in agp.iterate_lines():
+        if line.is_gap:
+            raise ValueError("The AGP file should have no gaps.")
+        if line.orientation == "-":
+            raise ValueError("No sequences should have a '-' orientation.")
+        start, end = int(line.obj_beg) - 1, int(line.obj_end)
+        print(">" + line.comp)
+        print(fai.fetch(line.obj, start, end))
 
-    agp.write()
     fai.close()
 
 

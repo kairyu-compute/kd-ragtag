@@ -30,59 +30,20 @@ import argparse
 
 import pysam
 
-from ragtag_utilities.utilities import log, run_oae, get_ragtag_version
-from ragtag_utilities.AlignmentReader import PAFReader
-from ragtag_utilities.ContigAlignment import ContigAlignment
-from ragtag_utilities.Aligner import Minimap2Aligner
-from ragtag_utilities.Aligner import UnimapAligner
-from ragtag_utilities.Aligner import NucmerAligner
-from ragtag_utilities.ScaffoldGraph import AGPMultiScaffoldGraph
-from ragtag_utilities.ScaffoldGraph import PatchScaffoldGraph
-from ragtag_utilities.ScaffoldGraph import Alignment
+from kd_ragtag.budget import aligner_family, plan_memory_budget, resolve_aligner_executable
+from kd_ragtag.utilities.utilities import log, run_internal_oae, get_ragtag_version
+from kd_ragtag.utilities.AlignmentReader import PAFReader
+from kd_ragtag.utilities.ContigAlignment import ContigAlignment, read_paf_contig_alignments
+from kd_ragtag.utilities.Aligner import Minimap2Aligner
+from kd_ragtag.utilities.Aligner import UnimapAligner
+from kd_ragtag.utilities.Aligner import NucmerAligner
+from kd_ragtag.utilities.ScaffoldGraph import AGPMultiScaffoldGraph
+from kd_ragtag.utilities.ScaffoldGraph import PatchScaffoldGraph
+from kd_ragtag.utilities.ScaffoldGraph import Alignment
 
 
 def read_genome_alignments(aln_file, query_blacklist, ref_blacklist):
-    tmp_ctg_alns = dict()
-    aln_reader = PAFReader(aln_file)
-    for aln_line in aln_reader.parse_alignments():
-        # Check that the contig and reference in this alignment are allowed.
-        if aln_line.query_header not in query_blacklist and aln_line.ref_header not in ref_blacklist:
-            if aln_line.query_header not in tmp_ctg_alns:
-                tmp_ctg_alns[aln_line.query_header] = [aln_line.query_header, aln_line.query_len,
-                                                       [aln_line.query_start], [aln_line.query_end], [aln_line.strand],
-                                                       [aln_line.ref_header], [aln_line.ref_len],
-                                                       [aln_line.ref_start], [aln_line.ref_end],
-                                                       [aln_line.num_match], [aln_line.aln_len],
-                                                       [aln_line.mapq]]
-            else:
-                tmp_ctg_alns[aln_line.query_header][2].append(aln_line.query_start)
-                tmp_ctg_alns[aln_line.query_header][3].append(aln_line.query_end)
-                tmp_ctg_alns[aln_line.query_header][4].append(aln_line.strand)
-                tmp_ctg_alns[aln_line.query_header][5].append(aln_line.ref_header)
-                tmp_ctg_alns[aln_line.query_header][6].append(aln_line.ref_len)
-                tmp_ctg_alns[aln_line.query_header][7].append(aln_line.ref_start)
-                tmp_ctg_alns[aln_line.query_header][8].append(aln_line.ref_end)
-                tmp_ctg_alns[aln_line.query_header][9].append(aln_line.num_match)
-                tmp_ctg_alns[aln_line.query_header][10].append(aln_line.aln_len)
-                tmp_ctg_alns[aln_line.query_header][11].append(aln_line.mapq)
-
-    ctg_alns = dict()
-    for i in tmp_ctg_alns:
-        ctg_alns[i] = ContigAlignment(
-            tmp_ctg_alns[i][0],
-            tmp_ctg_alns[i][1],
-            tmp_ctg_alns[i][2],
-            tmp_ctg_alns[i][3],
-            tmp_ctg_alns[i][4],
-            tmp_ctg_alns[i][5],
-            tmp_ctg_alns[i][6],
-            tmp_ctg_alns[i][7],
-            tmp_ctg_alns[i][8],
-            tmp_ctg_alns[i][9],
-            tmp_ctg_alns[i][10],
-            tmp_ctg_alns[i][11]
-        )
-    return ctg_alns
+    return read_paf_contig_alignments(aln_file, query_blacklist, ref_blacklist)
 
 
 def build_aln_scaffold_graph(ctg_alns, components_fn, max_term_dist):
@@ -206,6 +167,7 @@ def main():
     aln_options.add_argument("--mm2-params", metavar="STR", type=str, default=mm2_default, help="space delimited minimap2 parameters (overrides '-t') ['%s']" % mm2_default)
     aln_options.add_argument("--unimap-params", metavar="STR", type=str, default=mm2_default, help="space delimited unimap parameters (overrides '-t') ['%s']" % mm2_default)
     aln_options.add_argument("--nucmer-params", metavar="STR", type=str, default="--maxmatch -l 100 -c 500", help="space delimted nucmer parameters ['--maxmatch -l 100 -c 500']")
+    aln_options.add_argument("--memory-budget", metavar="SIZE", type=str, default=None, help="advisory RAM budget (e.g. 512M, 2G, 4GiB, auto) forwarded to Kairyu aligners")
 
     args = parser.parse_args()
     if not args.reference or not args.query:
@@ -232,14 +194,28 @@ def main():
     merge_dist = args.d
     num_threads = args.t
 
-    aligner_path = args.aligner
-    aligner = aligner_path.split("/")[-1]
-    if aligner.split("/")[-1] not in {'minimap2', 'unimap', 'nucmer'}:
-        raise ValueError("Must specify either 'minimap2', 'unimap', or 'nucmer' (PATHs allowed) with '--aligner'.")
+    aligner_path = resolve_aligner_executable(args.aligner, prefer_kairyu=True)
+    aligner = aligner_family(aligner_path)
 
     mm2_params = args.mm2_params
     unimap_params = args.unimap_params
     nucmer_params = args.nucmer_params
+
+    if args.memory_budget:
+        plan = plan_memory_budget(
+            args.memory_budget,
+            aligner_path,
+            num_threads,
+            mm2_params if aligner == "minimap2" else unimap_params,
+        )
+        log("INFO", "Memory budget: " + plan.scratch_note)
+        num_threads = plan.recommended_threads
+        if aligner == "minimap2" and plan.mm2_extra_flags:
+            extra_str = " ".join(plan.mm2_extra_flags)
+            if mm2_params == mm2_default:
+                mm2_params = mm2_params + " -t " + str(num_threads) + " " + extra_str
+            else:
+                mm2_params = mm2_params + " " + extra_str
 
     # Mapq filtering parameters
     min_mapq = args.q
@@ -311,11 +287,11 @@ def main():
     if os.path.isfile(reference_ctg_fn):
         if overwrite_files:
             log("INFO", "Overwriting pre-existing file: " + reference_ctg_fn)
-            run_oae(cmd, reference_ctg_fn, ragtag_log)
+            run_internal_oae(cmd, reference_ctg_fn, ragtag_log)
         else:
             log("INFO", "Retaining pre-existing file: " + reference_ctg_fn)
     else:
-        run_oae(cmd, reference_ctg_fn, ragtag_log)
+        run_internal_oae(cmd, reference_ctg_fn, ragtag_log)
 
     # Rename the query sequences
     cmd = [
@@ -330,11 +306,11 @@ def main():
     if os.path.isfile(query_rename_fn):
         if overwrite_files:
             log("INFO", "Overwriting pre-existing file: " + query_rename_fn)
-            run_oae(cmd, query_rename_fn, ragtag_log)
+            run_internal_oae(cmd, query_rename_fn, ragtag_log)
         else:
             log("INFO", "Retaining pre-existing file: " + query_rename_fn)
     else:
-        run_oae(cmd, query_rename_fn, ragtag_log)
+        run_internal_oae(cmd, query_rename_fn, ragtag_log)
 
     # Combine the reference contigs and query sequences to make a components fasta file
     components_fn = output_path + file_prefix + ".comps.fasta"
@@ -374,7 +350,7 @@ def main():
     # If alignments are from Nucmer, need to convert from delta to paf
     if aligner == "nucmer":
         cmd = ["ragtag_delta2paf.py", output_path + file_prefix + ".asm.delta"]
-        run_oae(cmd, output_path + file_prefix + ".asm.paf", ragtag_log)
+        run_internal_oae(cmd, output_path + file_prefix + ".asm.paf", ragtag_log)
 
     # Read and organize the alignments
     log("INFO", "Reading whole genome alignments")
@@ -509,7 +485,7 @@ def main():
         output_path + file_prefix + ".agp",
         components_fn
     ]
-    run_oae(cmd, output_path + file_prefix + ".fasta", ragtag_log)
+    run_internal_oae(cmd, output_path + file_prefix + ".fasta", ragtag_log)
 
     log("INFO", "Goodbye")
 

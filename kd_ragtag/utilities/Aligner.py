@@ -26,9 +26,11 @@ SOFTWARE.
 
 import abc
 import os
+import shlex
 import shutil
 
-from ragtag_utilities.utilities import run_oe, run_e, log
+from kd_ragtag.budget import aligner_family
+from kd_ragtag.utilities.utilities import run_oe, run_e, log
 
 
 class Aligner:
@@ -85,7 +87,7 @@ class Aligner:
     @staticmethod
     def _split_params(a):
         """ Split aligner parameters into a suitable format for 'subprocess.call'. """
-        return a.split(" ")
+        return shlex.split(a) if a.strip() else []
 
     @abc.abstractmethod
     def params_are_valid(self):
@@ -108,9 +110,9 @@ class Aligner:
         Check if the aligner executable is valid.
         :return: True if the executable is valid. Raise appropriate error otherwise.
         """
-        ex = self.aligner.split("/")[-1]
-        if ex != self.aligner_exec:
-            raise ValueError("The aligner executable must be `" + self.aligner_exec + "`. Got `" + ex + "'")
+        fam = aligner_family(self.aligner)
+        if fam != self.aligner_exec:
+            raise ValueError("The aligner executable family must be `" + self.aligner_exec + "`. Got `" + self.aligner + "'")
 
         if not shutil.which(self.aligner):
             raise ValueError("The provided aligner executable is not valid: " + self.aligner)
@@ -194,11 +196,11 @@ class Minimap2Aligner(Aligner):
         cause a problem for RagTag later on.
         :return: True if the parameters are valid. Raises appropriate errors otherwise
         """
-        all_flags = "".join([i for i in self.params_string.split(" ") if i.startswith("-")])
-        if "a" in all_flags:
+        short_flags = "".join([i for i in self.params if i.startswith("-") and not i.startswith("--")])
+        if "a" in short_flags:
             raise ValueError("Alignments must not be in SAM format (-a).")
 
-        if "c" in all_flags:
+        if "c" in short_flags:
             log("WARNING", "Computing base-alignments (-c) will slow down Minimap2 alignment.")
 
         return True
@@ -270,8 +272,8 @@ class Minimap2SAMAligner(Aligner):
         cause a problem for RagTag later on.
         :return: True if the parameters are valid. Raises appropriate errors otherwise
         """
-        all_flags = "".join([i for i in self.params_string.split(" ") if i.startswith("-")])
-        if "a" not in all_flags:
+        short_flags = "".join([i for i in self.params if i.startswith("-") and not i.startswith("--")])
+        if "a" not in short_flags:
             raise ValueError("Alignments must be in SAM format (-a).")
 
         return True

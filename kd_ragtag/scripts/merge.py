@@ -31,12 +31,13 @@ import argparse
 import networkx as nx
 import numpy as np
 
-from ragtag_utilities.AGPFile import AGPFile
-from ragtag_utilities.ScaffoldGraph import ScaffoldGraphBase
-from ragtag_utilities.ScaffoldGraph import MultiScaffoldGraph
-from ragtag_utilities.ScaffoldGraph import AGPMultiScaffoldGraph
-from ragtag_utilities.RestrictionFragmentMap import RestrictionEnzymes
-from ragtag_utilities.utilities import log, get_ragtag_version, run_oae
+from kd_ragtag.utilities.AGPFile import AGPFile
+from kd_ragtag.utilities.ScaffoldGraph import ScaffoldGraphBase
+from kd_ragtag.utilities.ScaffoldGraph import MultiScaffoldGraph
+from kd_ragtag.utilities.ScaffoldGraph import AGPMultiScaffoldGraph
+from kd_ragtag.utilities.RestrictionFragmentMap import RestrictionEnzymes
+from kd_ragtag.budget import parse_memory_budget
+from kd_ragtag.utilities.utilities import log, get_ragtag_version, run_internal_oae
 
 
 def build_hic_graph(hic_file, components_fasta_fname):
@@ -259,6 +260,7 @@ def main():
     io_options.add_argument("-o", metavar="PATH", type=str, default="ragtag_output", help="output directory [./ragtag_output]")
     io_options.add_argument("-w", action='store_true', default=False, help="overwrite intermediate files")
     io_options.add_argument("-u", action='store_true', default=False, help="add suffix to unplaced sequence headers")
+    io_options.add_argument("--memory-budget", metavar="SIZE", type=str, default=None, help="advisory RAM budget (e.g. 512M, 2G, 4GiB, auto)")
     io_options.add_argument("--debug", action='store_true', default=False, help=argparse.SUPPRESS)
 
     hic_options = parser.add_argument_group("Hi-C options")
@@ -283,6 +285,9 @@ def main():
         sys.exit("\n** At least two AGP files are required **")
 
     log("VERSION", "RagTag " + get_ragtag_version())
+    if args.memory_budget:
+        b_bytes = parse_memory_budget(args.memory_budget)
+        log("INFO", "Memory budget: %.1f MiB" % (b_bytes / (1024.0 * 1024.0)))
     log("WARNING", "This is a beta version of `ragtag merge`")
     log("CMD", "ragtag.py merge " + " ".join(sys.argv[1:]))
 
@@ -388,9 +393,9 @@ def main():
             if not overwrite_files:
                 log("INFO", "Retaining pre-existing file: " + out_links_fname)
             else:
-                run_oae(cmd, out_links_fname, merge_log)
+                run_internal_oae(cmd, out_links_fname, merge_log)
         else:
-            run_oae(cmd, out_links_fname, merge_log)
+            run_internal_oae(cmd, out_links_fname, merge_log)
 
         hic_sg = build_hic_graph(out_links_fname, comp_fname)
         agp_sg = agp_sg.steal_weights_from(hic_sg)
@@ -421,7 +426,7 @@ def main():
         output_path + file_prefix + ".agp",
         comp_fname
     ]
-    run_oae(cmd, output_path + file_prefix + ".fasta", merge_log)
+    run_internal_oae(cmd, output_path + file_prefix + ".fasta", merge_log)
 
     log("INFO", "Goodbye")
 

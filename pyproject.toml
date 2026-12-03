@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=77.0.3", "setuptools-rust>=1.10"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kd-ragtag"
+version = "0.1.0rc2"
+authors = [
+    { name = "Michael Alonge", email = "malonge11@gmail.com" },
+    { name = "Kairyu Compute contributors" },
+]
+description = "Kairyu-DNA kd-ragtag (SetterScaf): ARM64 & RAM-aware Rust-accelerated RagTag v2.1.1 derivative"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Natural Language :: English",
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dependencies = [
+    "intervaltree",
+    "networkx",
+    "numpy",
+    "pysam",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+]
+
+[project.urls]
+"Homepage" = "https://github.com/kairyu-compute/kd-ragtag"
+"Upstream" = "https://github.com/malonge/RagTag"
+
+[project.scripts]
+kd-ragtag = "kd_ragtag.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["kd_ragtag*"]
+
+[tool.pytest.ini_options]
+minversion = "6.0"
+testpaths = ["tests"]

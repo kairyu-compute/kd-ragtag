@@ -33,8 +33,8 @@ import pysam
 import numpy as np
 import networkx as nx
 
-from ragtag_utilities.AGPFile import AGPFile
-from ragtag_utilities.utilities import get_ragtag_version
+from kd_ragtag.utilities.AGPFile import AGPFile
+from kd_ragtag.utilities.utilities import get_ragtag_version
 
 
 """
